@@ -8,6 +8,18 @@ from .config import LEAFMAP_TILES, MAPBOX_STYLE
 from .hulls import compute_concave_hulls, to_geodataframe
 
 
+# Simple haversine distance in kilometers
+def haversine_km(lon1, lat1, lon2, lat2):
+    from math import asin, cos, radians, sin, sqrt
+
+    lon1, lat1, lon2, lat2 = map(radians, [lon1, lat1, lon2, lat2])
+    dlon = lon2 - lon1
+    dlat = lat2 - lat1
+    a = sin(dlat / 2) ** 2 + cos(lat1) * cos(lat2) * sin(dlon / 2) ** 2
+    c = 2 * asin(sqrt(a))
+    return 6371 * c
+
+
 def build_pydeck_map(
     score_df,
     top_rows,
@@ -47,12 +59,8 @@ def build_pydeck_map(
             tile_size=256,
         )
 
-    view = pdk.ViewState(
-        latitude=center_lat, longitude=center_lon, zoom=11, pitch=0, bearing=0
-    )
-    layers = [
-        layer for layer in (tile_layer, heat_layer, scatter_layer) if layer is not None
-    ]
+    view = pdk.ViewState(latitude=center_lat, longitude=center_lon, zoom=11, pitch=0, bearing=0)
+    layers = [layer for layer in (tile_layer, heat_layer, scatter_layer) if layer is not None]
     return pdk.Deck(
         layers=layers,
         initial_view_state=view,
@@ -79,9 +87,7 @@ def build_leafmap_map(
     for min_score in thresholds:
         if max_score < min_score:
             continue
-        bounds = compute_concave_hulls(
-            gdf, min_score=min_score, alpha=alpha, score_col="Score"
-        )
+        bounds = compute_concave_hulls(gdf, min_score=min_score, alpha=alpha, score_col="Score")
         if bounds.empty:
             continue
         m.add_gdf(bounds, style=style, layer_name=f"Score ≥ {min_score:.3f}")
@@ -160,9 +166,7 @@ def prepare_mapbox_polygons(
                 progress_callback(idx, total_levels)
             continue
 
-        bounds = compute_concave_hulls(
-            gdf, min_score=min_score, alpha=alpha, score_col="Score"
-        )
+        bounds = compute_concave_hulls(gdf, min_score=min_score, alpha=alpha, score_col="Score")
         if bounds.empty:
             if progress_callback:
                 progress_callback(idx, total_levels)
@@ -173,7 +177,8 @@ def prepare_mapbox_polygons(
             if geom is None or geom.is_empty:
                 continue
 
-            inside = gdf[gdf.geometry.within(geom)]
+            # Include boundary points by using covers rather than within
+            inside = gdf[gdf.geometry.apply(geom.covers)]
             max_score_poly = inside["Score"].max() if not inside.empty else 0.0
 
             level_polys.append(
@@ -217,6 +222,9 @@ def build_mapbox_contours(
     active_index: int = 0,
     view_center: Optional[tuple] = None,
     mapbox_token: Optional[str] = None,
+    opacity: float = 0.28,
+    poi_pins: Optional[list] = None,
+    road_paths: Optional[list] = None,
 ):
     """Create a pydeck map with stacked polygon contours on Mapbox (or OSM fallback)."""
     if not all_polygons:
@@ -245,54 +253,102 @@ def build_mapbox_contours(
             center_lon = 0
     view = pdk.ViewState(latitude=center_lat, longitude=center_lon, zoom=11, pitch=0, bearing=0)
 
-    active = [selected_polygons[active_index]] if 0 <= active_index < len(selected_polygons) else []
+    active = (
+        [selected_polygons[active_index]] if 0 <= active_index < len(selected_polygons) else []
+    )
 
     layers = []
     if tile_layer is not None:
         layers.append(tile_layer)
 
+    base_alpha = int(max(0, min(255, opacity * 255)))
     layers.append(
         pdk.Layer(
             "PolygonLayer",
             data=all_polygons,
             get_polygon="coordinates",
             filled=True,
-            get_fill_color=[66, 133, 244, 70],
+            get_fill_color=[66, 133, 244, base_alpha],
             stroked=False,
         )
     )
 
+    text_layer = None
     if active:
+        active_alpha = min(255, base_alpha + 40)
         layers.append(
             pdk.Layer(
                 "PolygonLayer",
                 data=active,
                 get_polygon="coordinates",
                 filled=True,
-                get_fill_color=[66, 133, 244, 110],
+                get_fill_color=[66, 133, 244, active_alpha],
                 stroked=True,
                 get_line_color=[66, 133, 244, 200],
                 line_width_min_pixels=2,
             )
         )
-        # Highlight centroid as a point marker
+    if poi_pins:
+        poi_icon = {
+            "url": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' fill='%234285F4'><path d='M12 2c-3.3 0-6 2.6-6 5.8 0 4.4 6 11.2 6 11.2s6-6.8 6-11.2C18 4.6 15.3 2 12 2zm0 8.2c-1.3 0-2.4-1-2.4-2.4 0-1.3 1.1-2.4 2.4-2.4 1.4 0 2.4 1.1 2.4 2.4 0 1.4-1 2.4-2.4 2.4z'/></svg>",
+            "width": 24,
+            "height": 24,
+            "anchorY": 24,
+            "anchorX": 12,
+        }
         layers.append(
             pdk.Layer(
-                "ScatterplotLayer",
-                data=[
-                    {
-                        "lon": active[0]["centroid"][0],
-                        "lat": active[0]["centroid"][1],
-                    }
-                ],
-                get_position="[lon, lat]",
-                get_fill_color=[255, 140, 0, 180],
-                get_radius=80,
+                "IconLayer",
+                data=poi_pins,
+                get_icon="icon_data",
+                get_position="coordinates",
+                size_scale=6,
+                get_size=4,
+                pickable=True,
             )
         )
+    if road_paths:
+        layers.append(
+            pdk.Layer(
+                "PathLayer",
+                data=road_paths,
+                get_path="path",
+                get_color="color",
+                get_width="width",
+                width_scale=1,
+                width_min_pixels=1,
+                pickable=True,
+                auto_highlight=True,
+            )
+        )
+    tooltip_cfg = None
+    if road_paths:
+        tooltip_cfg = {
+            "html": "<b>{POIName}</b><br><small>{POICategory}</small>",
+            "style": {
+                "backgroundColor": "#1e1e1e",
+                "color": "#ffffff",
+                "fontSize": "12px",
+                "borderRadius": "6px",
+            },
+        }
+    elif poi_pins:
+        tooltip_cfg = {
+            "html": "<b>{category}</b> / {poi}<br><small>{label}</small><br><small>{dist_km} km · {lat}, {lon}</small>",
+            "style": {
+                "backgroundColor": "#1e1e1e",
+                "color": "#ffffff",
+                "fontSize": "12px",
+                "borderRadius": "6px",
+            },
+        }
+
     return pdk.Deck(
         layers=layers,
         initial_view_state=view,
         map_style=map_style,
-        tooltip=None,
+        map_provider="mapbox" if mapbox_token else None,
+        api_keys={"mapbox": mapbox_token} if mapbox_token else None,
+        tooltip=tooltip_cfg,
+        description="Legend: Blue polygons = score contours; Colored pins = nearby selected POIs",
     )

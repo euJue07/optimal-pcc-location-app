@@ -18,8 +18,8 @@ MAPBOX_ENV_KEYS = ("MAPBOX_API_KEY", "MAPBOX_ACCESS_TOKEN")
 
 
 def load_environment() -> None:
-    """Load environment variables from a local .env file."""
-    load_dotenv()
+    """Load environment variables from the project-local .env file if present."""
+    load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 
 def get_mapbox_token() -> Optional[str]:

@@ -23,7 +23,7 @@ def sidebar_weight_controls(
                 min_value=0.0,
                 max_value=max(200.0, float(row["MainFactor"]) * 1.5),
                 value=float(row["MainFactor"]),
-                step=1.0,
+                step=5.0,
             )
 
     st.sidebar.subheader("Subfactors")
@@ -38,7 +38,7 @@ def sidebar_weight_controls(
                     min_value=0.0,
                     max_value=max(200.0, float(row["SubFactor"]) * 1.5),
                     value=float(row["SubFactor"]),
-                    step=1.0,
+                    step=5.0,
                 )
     return category_values, subfactor_values
 
@@ -65,6 +65,22 @@ def map_renderer_controls(max_score: float):
     opacity = st.sidebar.slider(
         "Polygon opacity", 0.05, 0.8, value=0.28, step=0.01, help="Adjust fill opacity for all polygons"
     )
+    top_driver_cutoff = st.sidebar.slider(
+        "Top driver coverage (%)", 50, 100, value=90, step=5, help="Cumulative category share for popovers"
+    )
+    top_driver_limit = st.sidebar.slider(
+        "Max categories to show", 1, 10, value=3, step=1, help="Cap on categories rendered in popovers"
+    )
+    poi_radius_m = st.sidebar.slider(
+        "Nearby POI radius (m)", 100, 2000, value=500, step=50, help="Limit displayed POIs to this radius from active point"
+    )
 
     contour_thresholds = np.arange(contour_min, contour_max + contour_step / 2, contour_step)
-    return {"alpha": leafmap_alpha, "contour_thresholds": contour_thresholds, "opacity": opacity}
+    return {
+        "alpha": leafmap_alpha,
+        "contour_thresholds": contour_thresholds,
+        "opacity": opacity,
+        "top_driver_cutoff": top_driver_cutoff,
+        "top_driver_limit": top_driver_limit,
+        "poi_radius_m": poi_radius_m,
+    }

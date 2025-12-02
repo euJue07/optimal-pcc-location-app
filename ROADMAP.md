@@ -7,6 +7,7 @@
   - Add presets for common weight configurations (e.g., mall-heavy, pharmacy-heavy).
   - Expose score quantile thresholds and optional basemap toggles.
   - Add per-point detail view with raw POI values and nearest key amenities.
+  - Smooth camera transitions for Mapbox contours without custom components.
 - Scoring & validation
   - Unit tests for weight computation and score aggregation.
   - Optional normalization layers (e.g., z-scores) and sensitivity analysis charts.

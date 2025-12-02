@@ -25,25 +25,21 @@ the highest‑potential PCC sites.
 ## ✨ Features
 
 ### 🔵 Interactive Geospatial Visualization
-- Concave‑hull polygon contours (Leafmap) and pydeck heatmap views
-- Mapbox basemap support (light theme by default)
-- Fast Pydeck rendering optimized for large point datasets
+- Concave‑hull polygon contours (Mapbox/pydeck), with active polygon highlight
+- Mapbox basemap (light) with OSM fallback when no token is set
+- Optional overlays for nearby POIs (from `data/raw/poi/*`) and roads (`data/raw/accessibility/ops_road.parquet`)
 
 ### 🧮 Dynamic Score Recalculation
-- User‑adjustable category and POI sliders
+- User‑adjustable category and POI sliders (step 5)
 - Automatic weight normalization
 - Re-scoring of all geospatial points on the fly
-
-### 📍 Ranked Candidate Locations
-- Displays top-scoring coordinates with:
-  - Score
-  - Latitude / Longitude
-  - POI contribution breakdown
 
 ### 🗺 Data‑Driven Exploration
 - Toggle thresholds to visualize how sensitive a city is to various factors
 - Identify clusters of opportunity areas
-- Supports rapid scenario testing for strategic planning
+- Select regions/provinces/cities to filter the dataset
+- Nearby POI pins (multiselect below the map; defaults to all) with category-based colors
+- Road overlay (toggle below the map) with hover showing road name/class
 
 ---
 
@@ -138,6 +134,9 @@ The app loads processed model inputs from:
 
 - `category_weight.csv`
 - `poi_weight.csv`
+- Optional overlays:
+  - POI catalogs under `data/raw/poi/*.csv` (per brand/type)
+  - Road geometries under `data/raw/accessibility/ops_road.parquet`
 
 The app searches `data/processed/` first, then `data/raw/` for these files.
 
@@ -157,7 +156,7 @@ data/raw/   (git-ignored)
 ## 🧭 Using the App
 
 ### 1. Adjust Weights
-Use the sidebar sliders to tune:
+Use the sidebar sliders (step 5) to tune:
 
 - **Category weights** (e.g., Demographics, Mall density, Road access)
 - **POI sub-weights** under each category
@@ -171,12 +170,12 @@ The map displays:
 - Higher score → deeper polygon layers
 - Darker regions = convergence of strong factors
 
-### 3. Explore Top Locations
-The table lists the strongest candidate points:
+### 3. Explore Top Locations & Overlays
 
-- Sorted by score  
-- Interactive details  
-- POI contribution breakdown  
+- Filter by Region/Province/City
+- Browse polygons with Prev/Next below the map
+- Below the map: multiselect “POIs to show” (defaults to all), plus optional road overlay toggle and class filter
+- Hover roads for name/class; POI pins for details
 
 ---
 
