@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 from typing import Callable, Iterable, List, Optional, Tuple
 
 import pydeck as pdk
+from shapely.prepared import prep
 
 from .config import LEAFMAP_TILES, MAPBOX_STYLE
 from .hulls import compute_concave_hulls, to_geodataframe
@@ -149,8 +151,6 @@ def prepare_mapbox_polygons(
         all_polygons: every polygon across thresholds (for stacked rendering)
         selected_clean: distinct/non-overlapping polygons with centroids (for navigation/highlight)
     """
-    import geopandas as gpd
-
     max_score = float(score_df["Score"].max())
     gdf = to_geodataframe(score_df)
 
@@ -160,57 +160,97 @@ def prepare_mapbox_polygons(
     total_levels = len(thresholds_list)
     if progress_callback:
         progress_callback(0, total_levels)
-    for idx, min_score in enumerate(thresholds_list, start=1):
+    parent_regions: List[dict] = [{"id": "root", "indices": gdf.index}]
+    for level_idx, min_score in enumerate(thresholds_list, start=1):
         if max_score < min_score:
             if progress_callback:
-                progress_callback(idx, total_levels)
-            continue
-
-        bounds = compute_concave_hulls(gdf, min_score=min_score, alpha=alpha, score_col="Score")
-        if bounds.empty:
-            if progress_callback:
-                progress_callback(idx, total_levels)
+                progress_callback(level_idx, total_levels)
             continue
 
         level_polys = []
-        for geom in bounds.geometry:
-            if geom is None or geom.is_empty:
+        next_parent_regions: List[dict] = []
+        for parent in parent_regions:
+            parent_indices = parent.get("indices")
+            if parent_indices is None or len(parent_indices) == 0:
+                continue
+            parent_gdf = gdf.loc[parent_indices]
+            bounds = compute_concave_hulls(
+                parent_gdf, min_score=min_score, alpha=alpha, score_col="Score"
+            )
+            if bounds.empty:
                 continue
 
-            # Include boundary points by using covers rather than within
-            inside = gdf[gdf.geometry.apply(geom.covers)]
-            max_score_poly = inside["Score"].max() if not inside.empty else 0.0
+            for geom in bounds.geometry:
+                if geom is None or geom.is_empty:
+                    continue
 
-            level_polys.append(
-                {
+                prepared = prep(geom)
+                inside_mask = parent_gdf.geometry.apply(prepared.covers)
+                if not inside_mask.any():
+                    continue
+                inside_idx = parent_gdf.index[inside_mask]
+                inside_points = parent_gdf.loc[inside_idx]
+                if inside_points.empty:
+                    continue
+
+                coordinates = [list(coord) for coord in geom.exterior.coords]
+                max_score_poly = inside_points["Score"].max() if not inside_points.empty else 0.0
+                coord_signature = tuple((round(x, 6), round(y, 6)) for x, y in coordinates)
+                signature_bytes = repr((round(min_score, 6), coord_signature, parent.get("id"))).encode(
+                    "utf-8"
+                )
+                poly_id = hashlib.sha1(signature_bytes).hexdigest()
+                poly_record = {
                     "threshold": min_score,
                     "max_score": max_score_poly,
-                    "coordinates": [list(coord) for coord in geom.exterior.coords],
+                    "coordinates": coordinates,
                     "geom": geom,
+                    "parent_id": parent.get("id"),
+                    "id": poly_id,
                 }
-            )
+                level_polys.append(poly_record)
+                all_polygons.append(
+                    {
+                        "coordinates": coordinates,
+                        "threshold": min_score,
+                        "parent_id": parent.get("id"),
+                        "id": poly_id,
+                    }
+                )
+                next_parent_regions.append({"id": poly_id, "indices": inside_idx})
 
         levels[min_score] = level_polys
-        for poly in level_polys:
-            all_polygons.append(
-                {
-                    "coordinates": poly["coordinates"],
-                    "threshold": poly["threshold"],
-                }
-            )
+        if next_parent_regions:
+            parent_regions = next_parent_regions
+        elif not parent_regions:
+            parent_regions = [{"id": "root", "indices": gdf.index}]
+
         if progress_callback:
-            progress_callback(idx, total_levels)
+            progress_callback(level_idx, total_levels)
 
     selected = select_distinct_polygons(levels, k=k)
+
+    selected.sort(
+        key=lambda poly: (
+            -float(poly.get("max_score", 0.0)),
+            -float(poly.get("threshold", 0.0)),
+            poly.get("centroid", (0.0, 0.0))[1],
+            poly.get("centroid", (0.0, 0.0))[0],
+        )
+    )
+
     # Remove non-serializable geometry before returning to pydeck
     selected_clean = []
-    for poly in selected:
+    for rank, poly in enumerate(selected):
         selected_clean.append(
             {
                 "coordinates": poly["coordinates"],
                 "threshold": poly["threshold"],
                 "max_score": poly["max_score"],
                 "centroid": poly.get("centroid"),
+                "parent_id": poly.get("parent_id"),
+                "id": poly.get("id"),
+                "rank": rank,
             }
         )
     return all_polygons, selected_clean
@@ -225,6 +265,7 @@ def build_mapbox_contours(
     opacity: float = 0.28,
     poi_pins: Optional[list] = None,
     road_paths: Optional[list] = None,
+    transport_pins: Optional[list] = None,
 ):
     """Create a pydeck map with stacked polygon contours on Mapbox (or OSM fallback)."""
     if not all_polygons:
@@ -321,20 +362,22 @@ def build_mapbox_contours(
                 auto_highlight=True,
             )
         )
+    if transport_pins:
+        layers.append(
+            pdk.Layer(
+                "IconLayer",
+                data=transport_pins,
+                get_icon="icon_data",
+                get_position="coordinates",
+                size_scale=6,
+                get_size=4,
+                pickable=True,
+            )
+        )
     tooltip_cfg = None
-    if road_paths:
+    if road_paths or poi_pins or transport_pins:
         tooltip_cfg = {
-            "html": "<b>{POIName}</b><br><small>{POICategory}</small>",
-            "style": {
-                "backgroundColor": "#1e1e1e",
-                "color": "#ffffff",
-                "fontSize": "12px",
-                "borderRadius": "6px",
-            },
-        }
-    elif poi_pins:
-        tooltip_cfg = {
-            "html": "<b>{category}</b> / {poi}<br><small>{label}</small><br><small>{dist_km} km · {lat}, {lon}</small>",
+            "html": "{tooltip}",
             "style": {
                 "backgroundColor": "#1e1e1e",
                 "color": "#ffffff",

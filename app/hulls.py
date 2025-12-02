@@ -3,6 +3,10 @@ from __future__ import annotations
 from typing import Iterable
 
 import alphashape
+try:
+    from scipy.spatial import QhullError
+except ImportError:  # pragma: no cover - scipy already required by alphashape
+    QhullError = Exception
 import geopandas as gpd
 import pandas as pd
 from shapely.geometry import MultiPolygon, Polygon
@@ -30,7 +34,10 @@ def compute_concave_hulls(
         return gpd.GeoDataFrame(columns=["geometry"], crs=gdf.crs)
 
     coords = [(geom.x, geom.y) for geom in gdf_filtered.geometry]
-    hull = alphashape.alphashape(coords, alpha)
+    try:
+        hull = alphashape.alphashape(coords, alpha)
+    except QhullError:
+        return gpd.GeoDataFrame(columns=["geometry"], crs=gdf.crs)
 
     if isinstance(hull, Polygon):
         polygons = [hull]

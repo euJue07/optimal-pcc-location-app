@@ -40,10 +40,11 @@ def load_inputs() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str]:
 
 
 def load_roads() -> "gpd.GeoDataFrame":
-    """Load road geometries from raw accessibility data (if available)."""
+    """Load road geometries from ops_road dataset."""
     import geopandas as gpd
 
-    road_path = PROJECT_ROOT / "data" / "raw" / "accessibility" / "ops_road.parquet"
+    root = PROJECT_ROOT / "data" / "raw" / "accessibility"
+    road_path = root / "ops_road.parquet"
     if not road_path.exists():
         raise FileNotFoundError("ops_road.parquet not found under data/raw/accessibility/")
 
@@ -54,6 +55,34 @@ def load_roads() -> "gpd.GeoDataFrame":
     elif roads.crs is None:
         roads.set_crs("EPSG:4326", inplace=True, allow_override=True)
     return roads
+
+
+def load_transportation() -> "gpd.GeoDataFrame":
+    """Load transportation polygons/points from ops_transportation dataset."""
+    import geopandas as gpd
+
+    root = PROJECT_ROOT / "data" / "raw" / "accessibility"
+    transpo_path = root / "ops_transportation.parquet"
+    if not transpo_path.exists():
+        raise FileNotFoundError(
+            "ops_transportation.parquet not found under data/raw/accessibility/"
+        )
+
+    transpo = gpd.read_parquet(transpo_path)
+    if transpo.crs and transpo.crs.to_epsg() != 4326:
+        transpo = transpo.to_crs("EPSG:4326")
+    elif transpo.crs is None:
+        transpo.set_crs("EPSG:4326", inplace=True, allow_override=True)
+    prio_category_list = [
+        "bus_station",
+        "taxi",
+        "railway_station",
+        "ferry_terminal",
+        "bus_stop",
+    ]
+    if "POICategory" in transpo.columns:
+        transpo = transpo.loc[transpo["POICategory"].isin(prio_category_list)].copy()
+    return transpo
 
 
 def load_poi_catalog():
