@@ -11,7 +11,7 @@ import pydeck as pdk
 import streamlit as st
 
 from app.config import get_mapbox_token, load_environment
-from app.data_loader import load_inputs
+from app.data_loader import find_data_dir, load_inputs
 from app.layout import map_renderer_controls, sidebar_weight_controls
 from app.maps import (
     build_leafmap_map,
@@ -19,6 +19,15 @@ from app.maps import (
     prepare_mapbox_polygons,
 )
 from app.scoring import compute_scores, compute_weights
+
+
+@st.cache_data(show_spinner=False)
+def cached_load_inputs(
+    category_mtime: float, poi_mtime: float, model_mtime: float, model_name: str
+):
+    """Load model data and weights, cached on source file metadata."""
+
+    return load_inputs()
 
 
 def render_app() -> None:
@@ -44,7 +53,25 @@ def render_app() -> None:
 
     with st.spinner("Loading data..."):
         try:
-            model_data, category_weights, poi_weights, model_filename = load_inputs()
+            data_dir = find_data_dir()
+            category_path = data_dir / "category_weight.csv"
+            poi_path = data_dir / "poi_weight.csv"
+
+            model_path = data_dir / "model_data_transformed.parquet"
+            if not model_path.exists():
+                model_path = data_dir / "model_data.parquet"
+
+            (
+                model_data,
+                category_weights,
+                poi_weights,
+                model_filename,
+            ) = cached_load_inputs(
+                category_path.stat().st_mtime,
+                poi_path.stat().st_mtime,
+                model_path.stat().st_mtime,
+                model_path.name,
+            )
         except FileNotFoundError:
             st.error("Data files not found under data/processed/ or data/raw/.")
             st.stop()
